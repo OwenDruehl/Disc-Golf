@@ -1,1 +1,1 @@
-# Carlitos-Golf
+# Disc-Golf
