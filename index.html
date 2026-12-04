@@ -596,7 +596,7 @@ function toast(big,small,ms){toastEl.innerHTML=esc(big)+(small?"<small>"+esc(sma
 function mpNote(t,err){const n=$("mpNote");n.textContent=t;n.classList.toggle("err",!!err);}
 function newCode(){const a="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";let s="";for(let i=0;i<6;i++)s+=a[Math.floor(Math.random()*a.length)];return s;}
 // ---- Firebase settings: paste yours here (Firebase console > Project settings > Your apps) ----
-const FIREBASE_CONFIG = null;
+const FIREBASE_CONFIG = {
   apiKey: "AIzaSyAP5bseogqZt3x-4sGIRoC8_Cw6zTu-p0Q",
   authDomain: "carlitos-golf.firebaseapp.com",
   projectId: "carlitos-golf",
@@ -604,7 +604,6 @@ const FIREBASE_CONFIG = null;
   messagingSenderId: "370035364342",
   appId: "1:370035364342:web:fd5648864ad3abbc1337d7"
 };
-*/
 async function firebaseDb(){
   const base="https://www.gstatic.com/firebasejs/10.12.2/";
   const fa=await import(base+"firebase-app.js"),fs=await import(base+"firebase-firestore.js"),au=await import(base+"firebase-auth.js");
