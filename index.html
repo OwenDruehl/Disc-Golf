@@ -585,7 +585,7 @@ function renderBoard(){
   if(!rows.length){$("lb").innerHTML="";$("mpMsg").textContent="Waiting for players to join…";return;}
   $("lb").innerHTML=`<tr><th class="l">Player</th>${G.pars.map((p,i)=>`<th>${i+1}</th>`).join("")}<th>Tot</th><th>±</th></tr>`+
     rows.map(r=>`<tr class="${r.id===uid?"you cur":""}"><td class="l">${esc(r.name)}${r.id===uid?" (you)":""}</td>${G.pars.map((p,i)=>`<td>${typeof r.sc[i]==="number"?r.sc[i]:""}</td>`).join("")}<td>${r.thru?r.tot:""}</td><td>${r.thru?(r.d===0?"E":r.d>0?"+"+r.d:r.d):"–"}</td></tr>`).join("");
-  if(!canWrite)$("mpMsg").textContent="You can watch this game, but your access level can't post scores. Ask the page owner for Contributor access.";
+  if(!canWrite)$("mpMsg").textContent="Your scores couldn't be saved. Check your Firestore rules.";
   else $("mpMsg").textContent=rows.length+(rows.length===1?" player":" players")+" in this game.";
 }
 
@@ -595,18 +595,43 @@ function toast(big,small,ms){toastEl.innerHTML=esc(big)+(small?"<small>"+esc(sma
 // ---------- multiplayer ----------
 function mpNote(t,err){const n=$("mpNote");n.textContent=t;n.classList.toggle("err",!!err);}
 function newCode(){const a="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";let s="";for(let i=0;i<6;i++)s+=a[Math.floor(Math.random()*a.length)];return s;}
+// ---- Firebase settings: paste yours here (Firebase console > Project settings > Your apps) ----
+const FIREBASE_CONFIG = null;
+  apiKey: "AIzaSyAP5bseogqZt3x-4sGIRoC8_Cw6zTu-p0Q",
+  authDomain: "carlitos-golf.firebaseapp.com",
+  projectId: "carlitos-golf",
+  storageBucket: "carlitos-golf.firebasestorage.app",
+  messagingSenderId: "370035364342",
+  appId: "1:370035364342:web:fd5648864ad3abbc1337d7"
+};
+*/
+async function firebaseDb(){
+  const base="https://www.gstatic.com/firebasejs/10.12.2/";
+  const fa=await import(base+"firebase-app.js"),fs=await import(base+"firebase-firestore.js"),au=await import(base+"firebase-auth.js");
+  const app=fa.initializeApp(FIREBASE_CONFIG),fdb=fs.getFirestore(app),auth=au.getAuth(app);
+  const cred=await au.signInAnonymously(auth);
+  const wrap=d=>({id:d.id,exists:d.exists(),data:()=>d.data()});
+  return {uid:cred.user.uid,db:{
+    doc:p=>({get:async()=>wrap(await fs.getDoc(fs.doc(fdb,p))),set:d=>fs.setDoc(fs.doc(fdb,p),d)}),
+    collection:p=>({onSnapshot:(next,err)=>fs.onSnapshot(fs.collection(fdb,p),q=>next({docs:q.docs.map(wrap),metadata:{fromCache:q.metadata.fromCache}}),err)})
+  }};
+}
 async function initMP(){
-  try{ if(window.claude&&claude.use){ db=await claude.use("db"); const u=await claude.use("user"); if(u) uid=await u.id(); } }catch(e){db=null;}
+  if(FIREBASE_CONFIG){
+    try{const f=await firebaseDb();db=f.db;uid=f.uid;}catch(e){db=null;console.error(e);}
+  }else{
+    try{ if(window.claude&&claude.use){ db=await claude.use("db"); const u=await claude.use("user"); if(u) uid=await u.id(); } }catch(e){db=null;}
+  }
   if(!uid){try{uid=localStorage.getItem("cg-id");if(!uid){uid="g"+Math.random().toString(36).slice(2,12);localStorage.setItem("cg-id",uid);}}catch(e){uid="g"+Math.random().toString(36).slice(2,12);}}
   uid=String(uid).replace(/[^A-Za-z0-9_\-.~:@+]/g,"_").slice(0,120);
   if(db){mpNote("Multiplayer is ready. Host a game to get a code, or enter a friend's code.");}
-  else{mpNote("Multiplayer needs this page opened on claude.ai while signed in. Solo play works anywhere.");$("hostBtn").disabled=true;$("joinBtn").disabled=true;}
+  else{mpNote(FIREBASE_CONFIG?"Couldn't connect to the multiplayer server. Solo play still works.":"Multiplayer isn't set up yet: add your Firebase settings to the file. Solo play works.");$("hostBtn").disabled=true;$("joinBtn").disabled=true;}
 }
 async function host(){
   if(!db)return;const name=myName(),code=newCode(),holes=shuffledHoles();
   mpNote("Creating game…");
   try{await db.doc("games/"+code).set({code,holes,label:labelFor(),host:name,createdAt:Date.now()});}
-  catch(e){mpNote(e&&e.code==="invalid_argument"?"Your access level can't create games. Ask the page owner for Contributor access.":"Couldn't create the game. Try again in a moment.",true);return;}
+  catch(e){mpNote(e&&(e.code==="invalid_argument"||e.code==="permission-denied")?"The server refused to create the game. Check your Firestore rules.":"Couldn't create the game. Try again in a moment.",true);return;}
   await enter(code,{code,holes,label:labelFor()});
 }
 async function join(){
@@ -635,7 +660,7 @@ async function enter(code,gm){
 function saveMe(){
   if(!db||!G||!G.code||!canWrite)return;
   const body={name:myName(),scores:G.scores.slice(),updatedAt:Date.now()},path="games/"+G.code+"/players/"+uid;
-  saving=saving.then(()=>db.doc(path).set(body)).catch(e=>{if(e&&e.code==="invalid_argument"){canWrite=false;renderBoard();}});
+  saving=saving.then(()=>db.doc(path).set(body)).catch(e=>{if(e&&(e.code==="invalid_argument"||e.code==="permission-denied")){canWrite=false;renderBoard();}});
 }
 
 // ---------- input ----------
