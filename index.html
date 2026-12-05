@@ -86,6 +86,10 @@ hr.r{border:0;border-top:1px solid var(--line);margin:20px 0}
 </style>
     <div class="lobby on" id="lobby">
       <h3 id="lobbyTitle">Step up to the tee pad</h3>
+      <div id="againRow" hidden style="margin:10px 0 4px">
+        <button class="btn solid" id="againBtn">Play again</button>
+        <p class="note" id="againNote">New shuffled holes on the same course. Or pick a different course below.</p>
+      </div>
       <label class="f" for="nm">Your name</label>
       <input type="text" id="nm" maxlength="20" placeholder="Your name" autocomplete="nickname">
       <label class="f">Choose a course</label>
@@ -158,6 +162,10 @@ td.now{outline:2px solid var(--turf);outline-offset:-2px}
     <p class="note" style="margin:0 0 10px">Friends open this page, enter the code and play the same nine holes. Scores update live.</p>
     <div class="scroll"><table class="lb" id="lb"></table></div>
     <p class="note" id="mpMsg"></p>
+    <div id="rematch" hidden style="margin-top:10px;padding:10px;border:1px solid var(--turf);background:var(--pale)">
+      <p style="margin:0 0 8px" id="rematchTxt"></p>
+      <button class="btn solid" id="rematchBtn">Join rematch</button>
+    </div>
   </div>
   <button class="btn" id="newBtn" style="width:100%">New game</button>
 </aside>
@@ -295,14 +303,15 @@ $("courses").addEventListener("change",e=>{selCourse=e.target.value;});
 try{ $("nm").value=localStorage.getItem("cg-name")||""; }catch(e){}
 
 function myName(){const v=$("nm").value.trim().slice(0,20)||"Player";try{localStorage.setItem("cg-name",v);}catch(e){}return v;}
-function shuffledHoles(){
+function shuffledHoles(pick){
+  pick=pick==null?selCourse:pick;
   const list=[];
-  if(selCourse==="mix"){for(let c=0;c<9;c++)for(let h=0;h<9;h++)list.push(c+"-"+h);}
-  else{const c=+selCourse;for(let h=0;h<9;h++)list.push(c+"-"+h);}
+  if(pick==="mix"){for(let c=0;c<9;c++)for(let h=0;h<9;h++)list.push(c+"-"+h);}
+  else{const c=+pick;for(let h=0;h<9;h++)list.push(c+"-"+h);}
   for(let i=list.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[list[i],list[j]]=[list[j],list[i]];}
   return list.slice(0,9);
 }
-const labelFor=()=>selCourse==="mix"?"Grand Shuffle":COURSES[+selCourse].name;
+const labelFor=pick=>{pick=pick==null?selCourse:pick;return pick==="mix"?"Grand Shuffle":COURSES[+pick].name;};
 
 // ---------- sizing ----------
 function layout(){
@@ -418,8 +427,9 @@ function draw(){
 }
 
 // ---------- game flow ----------
-function startGame(holes,label,code){
-  G={holes,label,code,idx:0,scores:Array(9).fill(null),pars:holes.map(s=>{const [c,h]=s.split("-").map(Number);return PARS[c][h];})};
+function startGame(holes,label,code,pick){
+  $("againRow").hidden=true;
+  G={holes,label,code,pick:pick==null?selCourse:pick,idx:0,scores:Array(9).fill(null),pars:holes.map(s=>{const [c,h]=s.split("-").map(Number);return PARS[c][h];})};
   $("lobby").classList.remove("on");
   loadHole();
 }
@@ -577,7 +587,9 @@ function finishRound(){
   const tot=G.scores.reduce((a,b)=>a+b,0),par=G.pars.reduce((a,b)=>a+b,0),d=tot-par;
   H=null;S=null;
   $("lobbyTitle").textContent="Round complete: "+tot+" ("+(d===0?"even par":d>0?"+"+d:d)+")";
+  $("againRow").hidden=false;
   $("lobby").classList.add("on");
+  againLabel();
   renderPanel();
 }
 
@@ -619,6 +631,11 @@ function renderBoard(){
   if(!rows.length){$("lb").innerHTML="";$("mpMsg").textContent="Waiting for players to join…";return;}
   $("lb").innerHTML=`<tr><th class="l">Player</th>${G.pars.map((p,i)=>`<th>${i+1}</th>`).join("")}<th>Tot</th><th>±</th></tr>`+
     rows.map(r=>`<tr class="${r.id===uid?"you cur":""}"><td class="l">${esc(r.name)}${r.id===uid?" (you)":""}</td>${G.pars.map((p,i)=>`<td>${typeof r.sc[i]==="number"?r.sc[i]:""}</td>`).join("")}<td>${r.thru?r.tot:""}</td><td>${r.thru?(r.d===0?"E":r.d>0?"+"+r.d:r.d):"–"}</td></tr>`).join("");
+  const pend=pendingRematch();
+  $("rematch").hidden=!pend;
+  if(pend){$("rematchTxt").textContent=pend.name+" started a rematch with new holes.";
+    if(pend.code!==lastPend){lastPend=pend.code;if(H)toast("Rematch!",pend.name+" started a new game",1800);}}
+  againLabel();
   if(!canWrite)$("mpMsg").textContent="Your scores couldn't be saved. Check your Firestore rules.";
   else $("mpMsg").textContent=rows.length+(rows.length===1?" player":" players")+" in this game.";
 }
@@ -660,26 +677,65 @@ async function initMP(){
   if(db){mpNote("Multiplayer is ready. Host a game to get a code, or enter a friend's code.");}
   else{mpNote(FIREBASE_CONFIG?"Couldn't connect to the multiplayer server. Solo play still works.":"Multiplayer isn't set up yet. Solo play works.");$("hostBtn").disabled=true;$("joinBtn").disabled=true;}
 }
-async function host(){
-  if(!db)return;const name=myName(),code=newCode(),holes=shuffledHoles();
-  mpNote("Creating game…");
-  try{await db.doc("games/"+code).set({code,holes,label:labelFor(),host:name,createdAt:Date.now()});}
-  catch(e){mpNote(e&&(e.code==="invalid_argument"||e.code==="permission-denied")?"The server refused to create the game. Check your Firestore rules.":"Couldn't create the game. Try again in a moment.",true);return;}
-  await enter(code,{code,holes,label:labelFor()});
+let lastPend=null;
+function pendingRematch(){
+  if(!G||!G.code)return null;let best=null;
+  for(const p of players){
+    if(p.id===uid||typeof p.next!=="string"||!/^[A-Z0-9]{6}$/.test(p.next)||p.next===G.code)continue;
+    const at=typeof p.nextAt==="number"?p.nextAt:0;
+    if(!best||at>best.at)best={code:p.next,name:String(p.name||"Someone").slice(0,20),at};
+  }
+  return best;
 }
-async function join(){
-  if(!db)return;const code=$("code").value.trim().toUpperCase();
+function againLabel(){
+  const b=$("againBtn");if(!G){b.textContent="Play again";return;}
+  if(!G.code){b.textContent="Play again";$("againNote").textContent="New shuffled holes on the same course. Or pick a different course below.";return;}
+  const pend=pendingRematch();
+  b.textContent=pend?"Join "+pend.name+"'s rematch":"Play again with this group";
+  $("againNote").textContent=pend?"Same group, new shuffled holes. Your new scores start from zero.":"Starts a new game with new shuffled holes. Everyone in this game gets a button to join it.";
+}
+async function createGame(pick,extra){
+  const code=newCode(),holes=shuffledHoles(pick),label=labelFor(pick);
+  await db.doc("games/"+code).set(Object.assign({code,holes,label,pick,host:myName(),createdAt:Date.now()},extra||{}));
+  return {code,holes,label,pick};
+}
+const refused=e=>e&&(e.code==="invalid_argument"||e.code==="permission-denied");
+async function host(){
+  if(!db)return;myName();
+  mpNote("Creating game…");
+  let gm;try{gm=await createGame(selCourse);}
+  catch(e){mpNote(refused(e)?"The server refused to create the game. Check your Firestore rules.":"Couldn't create the game. Try again in a moment.",true);return;}
+  await enter(gm.code,gm);
+}
+async function playAgain(){
+  if(!G)return;
+  if(!G.code||!db){const pick=G.pick;if(unsub){unsub();unsub=null;}startGame(shuffledHoles(pick),labelFor(pick),null,pick);return;}
+  const pend=pendingRematch();
+  if(pend){await join(pend.code);return;}
+  const old=G.code,btn=$("againBtn");btn.disabled=true;
+  let gm;
+  try{gm=await createGame(G.pick||"mix",{prev:old});}
+  catch(e){btn.disabled=false;mpNote(refused(e)?"The server refused to create the game. Check your Firestore rules.":"Couldn't start the rematch. Try again in a moment.",true);return;}
+  try{await saving;await db.doc("games/"+old+"/players/"+uid).set({name:myName(),scores:G.scores.slice(),updatedAt:Date.now(),next:gm.code,nextAt:Date.now()});}catch(e){}
+  btn.disabled=false;
+  await enter(gm.code,gm);
+  toast("Rematch!","Game "+gm.code+" · your group can join from their scorecards",2200);
+}
+async function join(codeArg){
+  if(!db)return;const code=String(typeof codeArg==="string"?codeArg:$("code").value).trim().toUpperCase();
   if(!/^[A-Z0-9]{6}$/.test(code)){mpNote("Game codes are six letters and numbers.",true);return;}
   mpNote("Looking for game "+code+"…");
   let snap;try{snap=await db.doc("games/"+code).get();}catch(e){mpNote("Couldn't reach the server. Try again.",true);return;}
   if(!snap.exists){mpNote("No game found with code "+code+".",true);return;}
   const d=snap.data(),holes=Array.isArray(d.holes)?d.holes.filter(h=>/^[0-8]-[0-8]$/.test(h)).slice(0,9):[];
   if(holes.length!==9){mpNote("That game's data looks damaged.",true);return;}
-  await enter(code,{code,holes,label:String(d.label||"")});
+  const pick=/^(mix|[0-8])$/.test(String(d.pick))?String(d.pick):"mix";
+  await enter(code,{code,holes,label:String(d.label||""),pick});
 }
 async function enter(code,gm){
-  myName();canWrite=true;players=[];
-  startGame(gm.holes,gm.label,code);
+  myName();canWrite=true;players=[];lastPend=null;
+  if(unsub){unsub();unsub=null;}
+  startGame(gm.holes,gm.label,code,gm.pick);
   try{const me=await db.doc("games/"+code+"/players/"+uid).get();
     if(me.exists){const sc=me.data().scores;if(Array.isArray(sc)){sc.slice(0,9).forEach((s,i)=>{if(typeof s==="number")G.scores[i]=clamp(Math.round(s),1,10);});}
       const nx=G.scores.findIndex(s=>s==null);if(nx<0){finishRound();}else if(nx!==G.idx){G.idx=nx;loadHole();}}
@@ -712,9 +768,11 @@ $("swingBtn").addEventListener("click",ev=>{ev.currentTarget.blur();swing();});
 $("meter").addEventListener("pointerdown",swing);
 $("soloBtn").addEventListener("click",()=>{myName();if(unsub){unsub();unsub=null;}startGame(shuffledHoles(),labelFor(),null);});
 $("hostBtn").addEventListener("click",host);
-$("joinBtn").addEventListener("click",join);
+$("joinBtn").addEventListener("click",()=>join());
+$("againBtn").addEventListener("click",playAgain);
+$("rematchBtn").addEventListener("click",()=>{const p=pendingRematch();if(p)join(p.code);});
 $("code").addEventListener("keydown",ev=>{if(ev.key==="Enter")join();});
-$("newBtn").addEventListener("click",()=>{if(unsub){unsub();unsub=null;}G=null;H=null;S=null;players=[];$("lobbyTitle").textContent="Step up to the tee pad";$("swingBtn").textContent="Throw";
+$("newBtn").addEventListener("click",()=>{if(unsub){unsub();unsub=null;}$("againRow").hidden=true;G=null;H=null;S=null;players=[];$("lobbyTitle").textContent="Step up to the tee pad";$("swingBtn").textContent="Throw";
   $("holeTitle").textContent="Disc Golf";$("holeSub").textContent="Choose a course to begin";["fPar","fYds"].forEach(i=>$(i).textContent="–");$("fStr").textContent="0";$("wTxt").textContent="Calm";$("lieTxt").textContent="";
   $("lobby").classList.add("on");renderPanel();});
 const ro=new ResizeObserver(()=>layout());ro.observe(wrap);
